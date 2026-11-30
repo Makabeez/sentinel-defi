@@ -9,3 +9,4 @@ sentinel-v3/
 .sentinel-squads-cache.json
 .sentinel-trust-scores.json
 .sentinel-alert-state.json
+.sentinel-trust-history.json

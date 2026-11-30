@@ -3,6 +3,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import axios from 'axios';
 import dotenv from 'dotenv';
 import cors from 'cors';
+import { mountAgentApi } from './src/agentApi';
 import { Connection, PublicKey } from '@solana/web3.js';
 import fs from 'fs';
 import path from 'path';
@@ -39,7 +40,7 @@ const PROTOCOLS: Protocol[] = [
   },
   {
     id: 'solend',
-    name: 'Solend',
+    name: 'Save (Solend)',
     type: 'lending',
     programId: 'So1endDq2YkqhipRh3WViPa8hdiSpxWy6z3Z6tMCpAo',
     tvlApi: 'https://api.llama.fi/tvl/solend',
@@ -63,6 +64,109 @@ const PROTOCOLS: Protocol[] = [
     tvlApi: 'https://api.llama.fi/tvl/drift',
     color: '#E040FB',
     status: 'frozen', // post-hack
+  },
+  {
+    // Single-validator stake pool program behind most Sanctum LSTs (incl. jupSOL). Shares its upgrade authority with Sanctum multi-validator and Infinity.
+    id: 'sanctum',
+    name: 'Sanctum',
+    type: 'liquid-staking',
+    programId: 'SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY',
+    tvlApi: 'https://api.llama.fi/tvl/sanctum-validator-lsts',
+    color: '#F5A623',
+  },
+  {
+    // JitoSOL runs on the shared SPL Stake Pool program (also used by BNSOL and others).
+    id: 'jito',
+    name: 'Jito (SPL Stake Pool)',
+    type: 'liquid-staking',
+    programId: 'SPoo1Ku8WFXoNDMHPsrGSTSG1Y47rzgn41SLUNakuHy',
+    tvlApi: 'https://api.llama.fi/tvl/jito-liquid-staking',
+    color: '#7FD1AE',
+  },
+  {
+    // AMM v4. CLMM and CPMM share the same upgrade authority.
+    id: 'raydium',
+    name: 'Raydium',
+    type: 'dex',
+    programId: '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8',
+    tvlApi: 'https://api.llama.fi/tvl/raydium-amm',
+    color: '#C200FB',
+  },
+  {
+    id: 'jupiter-perps',
+    name: 'Jupiter Perps',
+    type: 'perp-dex',
+    programId: 'PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu',
+    tvlApi: 'https://api.llama.fi/tvl/jupiter-perpetual-exchange',
+    color: '#28C76F',
+  },
+  {
+    id: 'pumpswap',
+    name: 'PumpSwap',
+    type: 'dex',
+    programId: 'pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA',
+    tvlApi: 'https://api.llama.fi/tvl/pumpswap',
+    color: '#5FCB71',
+  },
+  {
+    // Whirlpools.
+    id: 'orca',
+    name: 'Orca',
+    type: 'dex',
+    programId: 'whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc',
+    tvlApi: 'https://api.llama.fi/tvl/orca-dex',
+    color: '#FFD15C',
+  },
+  {
+    id: 'marinade',
+    name: 'Marinade',
+    type: 'liquid-staking',
+    programId: 'MarBmsSgKXdrN1egZf5sqe1TMai9K1rChYNDJgjq7aD',
+    tvlApi: 'https://api.llama.fi/tvl/marinade-liquid-staking',
+    color: '#2BB0A7',
+  },
+  {
+    // DLMM. DAMM v1 and v2 share the same upgrade authority.
+    id: 'meteora',
+    name: 'Meteora',
+    type: 'dex',
+    programId: 'LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo',
+    tvlApi: 'https://api.llama.fi/tvl/meteora-dlmm',
+    color: '#F25C3D',
+  },
+  {
+    id: 'loopscale',
+    name: 'Loopscale',
+    type: 'lending',
+    programId: '1oopBoJG58DgkUVKkEzKgyG9dvRmpgeEm1AVjoHkF78',
+    tvlApi: 'https://api.llama.fi/tvl/loopscale-lending',
+    color: '#8C9EFF',
+  },
+  {
+    id: 'exponent',
+    name: 'Exponent',
+    type: 'yield',
+    programId: 'ExponentnaRg3CQbW6dqQNZKXp7gtZ9DGMp1cwC4HAS7',
+    tvlApi: 'https://api.llama.fi/tvl/exponent-yield-exchange',
+    color: '#B388FF',
+  },
+  {
+    // Token bridge. TVL is across all chains.
+    id: 'wormhole',
+    name: 'Wormhole Portal',
+    type: 'bridge',
+    programId: 'wormDTUJ6AWPNvk59vGQbDvGJmqbDTdgWgAqcLBCgUb',
+    tvlApi: 'https://api.llama.fi/tvl/portal',
+    color: '#9E9E9E',
+  },
+  {
+    // Order book.
+    id: 'phoenix',
+    name: 'Phoenix',
+    type: 'dex',
+    programId: 'PhoeNiXZ8ByJGLkxNfZRnkUfjvmuYqLR89jjFHGqdXY',
+    tvlApi: 'https://api.llama.fi/tvl/phoenix',
+    color: '#FF8A65',
   },
 ];
 
@@ -697,6 +801,18 @@ interface TrustSnapshot {
   alerts: any[];
 }
 
+const TRUST_HISTORY_PATH = path.join(__dirname, '.sentinel-trust-history.json');
+
+// Per-program change log written by the scorer (upgrades, signer and timelock changes).
+function readHistory(): Record<string, { at: string; kind: string; text: string }[]> {
+  try {
+    const h = JSON.parse(fs.readFileSync(TRUST_HISTORY_PATH, 'utf8'));
+    return Object.fromEntries(Object.entries(h).map(([k, v]: [string, any]) => [k, v.events || []]));
+  } catch {
+    return {};
+  }
+}
+
 function readTrustSnapshot(): TrustSnapshot {
   try {
     return JSON.parse(fs.readFileSync(TRUST_PUBLIC_PATH, 'utf8'));
@@ -708,9 +824,11 @@ function readTrustSnapshot(): TrustSnapshot {
 app.get('/api/trust-scores', (_, res) => {
   const snap = readTrustSnapshot();
   // Display names come from the registry so the page never shows a raw slug.
+  const history = readHistory();
   const protocols = (snap.protocols || []).map((p: any) => ({
     ...p,
     name: PROTOCOLS.find((r) => r.id === p.id)?.name || p.name,
+    history: (history[p.programId] || []).slice(-12).reverse(),
   }));
   res.json({ source: snap.updatedAt ? 'chain' : 'unavailable', ...snap, protocols });
 });
@@ -793,38 +911,59 @@ async function jupiterLendPositions(owner: PublicKey) {
   return { earn, borrow };
 }
 
-app.get('/api/wallet/:address', async (req, res) => {
-  let pubkey: PublicKey;
-  try {
-    pubkey = new PublicKey(req.params.address);
-  } catch {
-    return res.status(400).json({ error: 'That is not a valid Solana address.' });
+async function scanWallet(pubkey: PublicKey) {
+  const solBalance = (await connection.getBalance(pubkey)) / 1e9;
+  const snap = readTrustSnapshot();
+  const exposure: any[] = [];
+  const unchecked: string[] = [];
+
+  for (const layout of POSITION_LAYOUTS) {
+    const proto = PROTOCOLS.find((p) => p.id === layout.protocol);
+    if (!proto) continue;
+    const filters: any[] = [{ memcmp: { offset: layout.offset, bytes: pubkey.toBase58() } }];
+    if (layout.dataSize) filters.push({ dataSize: layout.dataSize });
+    try {
+      const accounts = await connection.getProgramAccounts(new PublicKey(proto.programId), {
+        dataSlice: { offset: 0, length: 0 },
+        filters,
+      });
+      if (accounts.length === 0) continue;
+      const ts = snap.protocols.find((t) => t.id === layout.protocol);
+      exposure.push({
+        protocol: layout.protocol,
+        name: proto.name,
+        positions: accounts.length,
+        positionKind: layout.label,
+        accounts: accounts.slice(0, 5).map((a) => a.pubkey.toBase58()),
+        trustScore: ts?.score ?? null,
+        tier: ts?.tier ?? 'unknown',
+        model: ts?.model ?? null,
+        threshold: ts?.threshold ?? null,
+        members: ts?.members ?? null,
+        timelockSeconds: ts?.timelockSeconds ?? null,
+      });
+    } catch {
+      unchecked.push(proto.name);
+    }
   }
 
-  try {
-    const solBalance = (await connection.getBalance(pubkey)) / 1e9;
-    const snap = readTrustSnapshot();
-    const exposure: any[] = [];
-    const unchecked: string[] = [];
-
-    for (const layout of POSITION_LAYOUTS) {
-      const proto = PROTOCOLS.find((p) => p.id === layout.protocol);
-      if (!proto) continue;
-      const filters: any[] = [{ memcmp: { offset: layout.offset, bytes: pubkey.toBase58() } }];
-      if (layout.dataSize) filters.push({ dataSize: layout.dataSize });
-      try {
-        const accounts = await connection.getProgramAccounts(new PublicKey(proto.programId), {
-          dataSlice: { offset: 0, length: 0 },
-          filters,
-        });
-        if (accounts.length === 0) continue;
-        const ts = snap.protocols.find((t) => t.id === layout.protocol);
+  const jupiter = PROTOCOLS.find((p) => p.id === 'jupiter-lend');
+  if (jupiter) {
+    try {
+      const { earn, borrow } = await jupiterLendPositions(pubkey);
+      if (earn.length || borrow.length) {
+        const ts = snap.protocols.find((t) => t.id === 'jupiter-lend');
+        const kinds = [
+          earn.length ? `${earn.length} earn deposit${earn.length === 1 ? '' : 's'}` : null,
+          borrow.length ? `${borrow.length} borrow position${borrow.length === 1 ? '' : 's'}` : null,
+        ].filter(Boolean);
         exposure.push({
-          protocol: layout.protocol,
-          name: proto.name,
-          positions: accounts.length,
-          positionKind: layout.label,
-          accounts: accounts.slice(0, 5).map((a) => a.pubkey.toBase58()),
+          protocol: 'jupiter-lend',
+          name: jupiter.name,
+          positions: earn.length + borrow.length,
+          positionKind: 'position',
+          positionLabel: kinds.join(', '),
+          accounts: [...borrow, ...earn].slice(0, 5),
           trustScore: ts?.score ?? null,
           tier: ts?.tier ?? 'unknown',
           model: ts?.model ?? null,
@@ -832,59 +971,41 @@ app.get('/api/wallet/:address', async (req, res) => {
           members: ts?.members ?? null,
           timelockSeconds: ts?.timelockSeconds ?? null,
         });
-      } catch {
-        unchecked.push(proto.name);
       }
+    } catch (err: any) {
+      console.error('[wallet] jupiter lend check failed:', err?.message || err);
+      unchecked.push(jupiter.name);
     }
+  }
 
-    const jupiter = PROTOCOLS.find((p) => p.id === 'jupiter-lend');
-    if (jupiter) {
-      try {
-        const { earn, borrow } = await jupiterLendPositions(pubkey);
-        if (earn.length || borrow.length) {
-          const ts = snap.protocols.find((t) => t.id === 'jupiter-lend');
-          const kinds = [
-            earn.length ? `${earn.length} earn deposit${earn.length === 1 ? '' : 's'}` : null,
-            borrow.length ? `${borrow.length} borrow position${borrow.length === 1 ? '' : 's'}` : null,
-          ].filter(Boolean);
-          exposure.push({
-            protocol: 'jupiter-lend',
-            name: jupiter.name,
-            positions: earn.length + borrow.length,
-            positionKind: 'position',
-            positionLabel: kinds.join(', '),
-            accounts: [...borrow, ...earn].slice(0, 5),
-            trustScore: ts?.score ?? null,
-            tier: ts?.tier ?? 'unknown',
-            model: ts?.model ?? null,
-            threshold: ts?.threshold ?? null,
-            members: ts?.members ?? null,
-            timelockSeconds: ts?.timelockSeconds ?? null,
-          });
-        }
-      } catch (err: any) {
-        console.error('[wallet] jupiter lend check failed:', err?.message || err);
-        unchecked.push(jupiter.name);
-      }
-    }
+  const scored = exposure.filter((e) => e.trustScore != null);
+  const weakest = scored.length ? Math.min(...scored.map((e) => e.trustScore)) : null;
+  let walletRisk = 'none';
+  if (weakest != null) {
+    walletRisk = weakest < 30 ? 'critical' : weakest < 50 ? 'elevated' : weakest < 70 ? 'moderate' : 'low';
+  }
 
-    const scored = exposure.filter((e) => e.trustScore != null);
-    const weakest = scored.length ? Math.min(...scored.map((e) => e.trustScore)) : null;
-    let walletRisk = 'none';
-    if (weakest != null) {
-      walletRisk = weakest < 30 ? 'critical' : weakest < 50 ? 'elevated' : weakest < 70 ? 'moderate' : 'low';
-    }
+  return {
+    address: pubkey.toBase58(),
+    solBalance,
+    exposure,
+    unchecked,
+    weakestScore: weakest,
+    walletRisk,
+    timestamp: Date.now(),
+  };
+}
 
-    res.json({
-      address: pubkey.toBase58(),
-      solBalance,
-      exposure,
-      unchecked,
-      weakestScore: weakest,
-      walletRisk,
-      timestamp: Date.now(),
-    });
-  } catch (err: any) {
+app.get('/api/wallet/:address', async (req, res) => {
+  let pubkey: PublicKey;
+  try {
+    pubkey = new PublicKey(req.params.address);
+  } catch {
+    return res.status(400).json({ error: 'That is not a valid Solana address.' });
+  }
+  try {
+    res.json(await scanWallet(pubkey));
+  } catch {
     res.status(502).json({ error: 'Could not reach Solana right now. Try again in a minute.' });
   }
 });
@@ -1033,6 +1154,14 @@ app.get('/api/governance', (_, res) => {
 // ============================================
 // START
 // ============================================
+mountAgentApi(app, {
+  protocols: PROTOCOLS,
+  readTrustSnapshot,
+  readHistory,
+  scanWallet,
+  dashboardUrl: DASHBOARD_URL,
+});
+
 app.listen(PORT, () => {
   console.log(`[SENTINEL] REST API on :${PORT}`);
   console.log(`[SENTINEL] WebSocket on :${WS_PORT}`);

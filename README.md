@@ -75,13 +75,23 @@ Every monitored protocol gets a 0–100 score read straight from chain state, re
 
 - **Who holds the upgrade key (45)** — immutable, Squads multisig (threshold and signer count resolved on-chain), or a single private key
 - **Timelock (30)** — how long an approved upgrade waits before it lands
-- **Recency (25)** — when the upgrade authority last acted
+- **Recency (25)** — when the program was last upgraded (from its ProgramData deploy slot)
 
 Audits aren't scored because they aren't on-chain. Live scores are on [sentinel.makabeez.com](https://sentinel.makabeez.com); the watcher alerts when a threshold drops, a timelock is cut or the authority changes. Drift scored 8/100 at the moment of the exploit (2/5 multisig, zero timelock).
+
+Controllers resolved on-chain: Squads v4 and v3 multisigs, Serum multisig, SPL Governance and Wormhole's guardian set. Every protocol also gets a change log: upgrades, signer changes, threshold and timelock changes.
 
 ### 2. Wallet risk scanner
 
 Paste any Solana address to find its actual open positions — Kamino and Solend obligations, MarginFi and Drift accounts, Jupiter Lend earn deposits (jlTokens) and borrow positions (position NFTs) — and who can change the code each one sits in.
+
+### For AI agents
+
+Agents can ask Sentinel before they deposit:
+
+- `GET https://sentinel-api.baserep.xyz/api/v1/risk/kamino` — verdict (`avoid` / `caution` / `acceptable`), score, who controls upgrades, timelock, last upgrade, change log
+- `GET https://sentinel-api.baserep.xyz/api/v1/protocols` — every covered protocol, weakest first
+- MCP server at `https://sentinel-api.baserep.xyz/mcp` (streamable HTTP) with `check_protocol`, `list_protocols` and `check_wallet` — add it as a custom connector in Claude or any MCP client
 
 ### 3. Real-time anomaly detection
 
@@ -171,13 +181,25 @@ The quorum requirement the scanner computes — 879,946,007,523 BONK — matches
 
 ## Protocols monitored
 
-| Protocol | Type | Upgrade control (on-chain, 9 Oct 2026) |
+| Protocol | Type | Upgrade control (on-chain, 30 Nov 2026) |
 | --- | --- | --- |
+| Save (Solend) | Lending | Single key, no timelock |
+| PumpSwap | DEX | Squads 3/4, no timelock |
+| Raydium | DEX | Squads 3/4, no timelock |
+| MarginFi | Lending | Squads 7/14, no timelock |
+| Sanctum | Liquid staking | Squads v3 6/11, no timelock |
+| Jito (SPL Stake Pool) | Liquid staking | Squads v3 6/10, no timelock |
+| Phoenix | DEX | Squads v3 2/3, no timelock |
+| Marinade | Liquid staking | Serum multisig 6/13, no timelock |
+| Drift Protocol | Perp DEX | Squads 4/6, 1h timelock |
+| Meteora | DEX | Squads v3 4/7, no timelock |
+| Loopscale | Lending | Squads 4/9, 24h timelock |
+| Wormhole Portal | Bridge | Wormhole guardians 13/19, no timelock |
+| Jupiter Lend | Lending | Squads 4/6, 12h timelock |
+| Exponent | Yield | Squads 3/5, 10h timelock |
 | Kamino Finance | Lending | Squads 5/10, 24h timelock |
-| Jupiter Lend | Lending | Squads 4/7, 12h timelock |
-| Drift Protocol | Perp DEX | Squads 4/7, 1h timelock |
-| MarginFi | Lending | Squads 7/15, no timelock |
-| Solend | Lending | Single key, no timelock |
+| Jupiter Perps | Perp DEX | Squads 4/8, 24h timelock |
+| Orca | DEX | Squads 5/13, 24h timelock |
 
 Scores move with chain state, so they live on the dashboard rather than here.
 

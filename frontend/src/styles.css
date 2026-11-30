@@ -596,6 +596,56 @@ a:hover {
   min-width: 0;
 }
 
+.changes {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+}
+
+.changes h4 {
+  margin: 0 0 10px;
+  font-size: var(--t-sm);
+  font-weight: 600;
+  color: var(--bright);
+}
+
+.changes ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  font-size: var(--t-sm);
+}
+
+.change {
+  display: grid;
+  grid-template-columns: 7.5em minmax(0, 1fr);
+  gap: 12px;
+  padding-left: 10px;
+  border-left: 2px solid var(--idle);
+}
+
+.change time {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.change span {
+  color: var(--core);
+}
+
+.change-upgrade {
+  border-left-color: var(--signed);
+}
+
+.change-signers,
+.change-timelock,
+.change-authority,
+.change-controller,
+.change-model {
+  border-left-color: var(--flagged);
+}
+
 .board-foot {
   margin-top: 20px;
   font-size: var(--t-sm);

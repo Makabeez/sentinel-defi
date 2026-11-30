@@ -39,6 +39,7 @@ const path = require('path');
 const { Connection, PublicKey } = require('@solana/web3.js');
 const splGov = require('@solana/spl-governance');
 const { resolveVault } = require('./squadsResolver');
+const { resolveOtherController } = require('./otherControllers');
 
 const RPC_URL =
   process.env.HELIUS_RPC_URL ||
@@ -53,6 +54,9 @@ const POLL_INTERVAL = Number(process.env.TRUST_POLL_INTERVAL || 15 * 60 * 1000);
 // the dashboard can never corrupt the change-detection baseline.
 const PUBLIC_PATH =
   process.env.TRUST_PUBLIC_PATH || path.join(__dirname, '../../.sentinel-trust-scores.json');
+// Change log per program: upgrades and every change to who controls it.
+const HISTORY_PATH =
+  process.env.TRUST_HISTORY_PATH || path.join(__dirname, '../../.sentinel-trust-history.json');
 const RPC_DELAY_MS = Number(process.env.RPC_DELAY_MS || 250);
 
 const SYSTEM_PROGRAM = '11111111111111111111111111111111';
@@ -134,7 +138,27 @@ function decodeSquads(data) {
   }
 }
 
-async function classifyAuthority(connection, authority) {
+async function otherController(connection, authority, programId) {
+  try {
+    const r = await resolveOtherController(connection, authority, programId);
+    if (!r) return null;
+    return {
+      model: 'multisig',
+      detail: r.detail,
+      authority: authority.toBase58(),
+      threshold: r.threshold,
+      members: r.members,
+      timelockSeconds: r.timelockSeconds,
+      multisig: r.controller,
+      controllerKind: r.kind,
+    };
+  } catch (err) {
+    console.warn(`[trust] controller lookup failed: ${err.message}`);
+    return null;
+  }
+}
+
+async function classifyAuthority(connection, authority, programId) {
   if (!authority) return { model: 'immutable', detail: 'upgrade authority revoked' };
 
   // A System-Program-owned address is only a "single key" if it is ON the ed25519
@@ -150,7 +174,7 @@ async function classifyAuthority(connection, authority) {
           detail: 'unfunded keypair holds upgrade authority',
           authority: authority.toBase58(),
         }
-      : {
+      : (await otherController(connection, authority, programId)) || {
           model: 'pda',
           detail: 'PDA (no account data) — resolve the controlling program manually',
           authority: authority.toBase58(),
@@ -198,6 +222,9 @@ async function classifyAuthority(connection, authority) {
         multisig: squads.multisig,
       };
     }
+
+    const other = await otherController(connection, authority, programId);
+    if (other) return other;
 
     return {
       model: 'pda',
@@ -258,15 +285,16 @@ async function classifyAuthority(connection, authority) {
   };
 }
 
-async function lastAuthorityActivity(connection, programDataPubkey) {
+// When the program was last upgraded: the block time of ProgramData's
+// last-deploy slot. Transactions that merely mention the ProgramData account
+// (anyone can send it lamports) say nothing about the authority, so they are
+// not used.
+async function lastAuthorityActivity(connection, lastDeploySlot) {
+  if (!lastDeploySlot) return { status: 'unavailable' };
   try {
-    const sigs = await connection.getSignaturesForAddress(programDataPubkey, { limit: 1 });
-    // An empty result is NOT evidence of quiet — some RPCs serve limited or no
-    // signature history. Treating it as "quiet" makes the score depend on which
-    // provider you happen to be pointed at, and manufactures SCORE_DROP alerts
-    // when the endpoint changes.
-    if (!sigs.length || !sigs[0]?.blockTime) return { status: 'unavailable' };
-    return { status: 'ok', blockTime: sigs[0].blockTime };
+    const blockTime = await connection.getBlockTime(lastDeploySlot);
+    if (!blockTime) return { status: 'unavailable' };
+    return { status: 'ok', blockTime };
   } catch {
     return { status: 'unavailable' };
   }
@@ -320,14 +348,14 @@ function scoreTimelock(cls) {
 function scoreRecency(activity) {
   if (!activity || activity.status !== 'ok') {
     // Fixed mid value: unknown is unknown, and must not vary by RPC provider.
-    return { points: 12, max: 25, label: 'Authority history unavailable from this RPC' };
+    return { points: 12, max: 25, label: 'Upgrade date unavailable from this RPC' };
   }
   const days = (Date.now() / 1000 - activity.blockTime) / 86400;
-  if (days >= 180) return { points: 25, max: 25, label: `Quiet for ${days.toFixed(0)} days` };
-  if (days >= 90) return { points: 21, max: 25, label: `Last change ${days.toFixed(0)}d ago` };
-  if (days >= 30) return { points: 16, max: 25, label: `Last change ${days.toFixed(0)}d ago` };
-  if (days >= 7) return { points: 10, max: 25, label: `Changed ${days.toFixed(0)}d ago` };
-  return { points: 3, max: 25, label: `Changed ${days.toFixed(1)}d ago — very recent` };
+  if (days >= 180) return { points: 25, max: 25, label: `Last upgraded ${days.toFixed(0)} days ago` };
+  if (days >= 90) return { points: 21, max: 25, label: `Last upgraded ${days.toFixed(0)} days ago` };
+  if (days >= 30) return { points: 16, max: 25, label: `Last upgraded ${days.toFixed(0)} days ago` };
+  if (days >= 7) return { points: 10, max: 25, label: `Upgraded ${days.toFixed(0)} days ago` };
+  return { points: 3, max: 25, label: `Upgraded ${days.toFixed(1)} days ago — very recent` };
 }
 
 function tierFor(score) {
@@ -356,9 +384,9 @@ async function scoreProgram(connection, { id, name, programId }) {
     if (pd.error) return { ...base, error: pd.error };
     lastDeploySlot = pd.lastDeploySlot;
     await sleep(RPC_DELAY_MS);
-    cls = await classifyAuthority(connection, pd.authority);
+    cls = await classifyAuthority(connection, pd.authority, programId);
     await sleep(RPC_DELAY_MS);
-    lastActivity = await lastAuthorityActivity(connection, addr.programData);
+    lastActivity = await lastAuthorityActivity(connection, lastDeploySlot);
   }
 
   const factors = [scoreAuthority(cls), scoreTimelock(cls), scoreRecency(lastActivity)];
@@ -476,6 +504,20 @@ function diffAgainst(previous, current) {
   }
 
   if (
+    previous.members != null &&
+    current.members != null &&
+    previous.members !== current.members &&
+    previous.authority === current.authority
+  ) {
+    alerts.push({
+      ...base,
+      severity: 'medium',
+      code: 'SIGNERS_CHANGED',
+      message: `${current.name}: signer set changed from ${previous.members} to ${current.members} members (${current.threshold} needed to approve).`,
+    });
+  }
+
+  if (
     previous.lastDeploySlot &&
     current.lastDeploySlot &&
     current.lastDeploySlot !== previous.lastDeploySlot
@@ -517,25 +559,48 @@ function telegramConfig() {
   return {
     token: file.TELEGRAM_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN,
     chat: file.TELEGRAM_CHAT_ID || process.env.TELEGRAM_CHAT_ID,
+    // Optional public channel (e.g. @sentinel_alerts) that gets governance
+    // alerts only; the bot must be an admin of the channel.
+    publicChat: file.TELEGRAM_PUBLIC_CHAT_ID || process.env.TELEGRAM_PUBLIC_CHAT_ID,
+    dashboard: file.DASHBOARD_URL || process.env.DASHBOARD_URL || 'https://sentinel.makabeez.com',
   };
+}
+
+const SEVERITY_ICON = { critical: '🚨', high: '⚠️', medium: '🟡', low: '🔵', info: 'ℹ️' };
+
+async function telegramSend(token, chatId, text) {
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
 }
 
 async function deliver(alert) {
   console.log(`[trust:${alert.severity}] ${alert.code} — ${alert.message}`);
 
-  const { token, chat } = telegramConfig();
+  const { token, chat, publicChat, dashboard } = telegramConfig();
   if (token && chat) {
     try {
-      await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: chat,
-          text: `🛡 SENTINEL — ${alert.severity.toUpperCase()}\n${alert.code}\n\n${alert.message}\n\nProgram: ${alert.programId}`,
-        }),
-      });
+      await telegramSend(
+        token,
+        chat,
+        `🛡 SENTINEL — ${alert.severity.toUpperCase()}\n${alert.code}\n\n${alert.message}\n\nProgram: ${alert.programId}`
+      );
     } catch (err) {
       console.warn(`[trust] telegram delivery failed: ${err.message}`);
+    }
+  }
+  if (token && publicChat) {
+    try {
+      await telegramSend(
+        token,
+        publicChat,
+        `${SEVERITY_ICON[alert.severity] || '🛡'} ${alert.protocol}: ${alert.message}\n\nProgram ${alert.programId}\nDetails: ${dashboard}/#governance`
+      );
+    } catch (err) {
+      console.warn(`[trust] public channel delivery failed: ${err.message}`);
     }
   }
 
@@ -586,14 +651,85 @@ async function runOnce(connection, registry, { alerting }) {
       score: r.score,
       authority: r.authority,
       threshold: r.threshold,
+      members: r.members,
       timelockSeconds: r.timelockSeconds,
       lastDeploySlot: r.lastDeploySlot,
     };
   }
 
   saveState(state);
+  recordHistory(results);
   publishSnapshot(results, alerts);
   return { results, alerts };
+}
+
+function controlText(r) {
+  if (r.model === 'single-key') return 'a single key';
+  if (r.model === 'immutable') return 'nobody (immutable)';
+  if (r.model === 'multisig') return `${r.threshold} of ${r.members} signers`;
+  if (r.model === 'dao') return 'a DAO vote';
+  return 'an unresolved program address';
+}
+
+function delayText(s) {
+  if (!s) return 'no timelock';
+  return s % 86400 === 0 ? `${s / 86400}-day timelock` : `${+(s / 3600).toFixed(1)}h timelock`;
+}
+
+/**
+ * Append what changed since the last pass to the per-program change log:
+ * upgrades, a new upgrade authority or controller, signer threshold or count,
+ * timelock. The first pass for a program records where tracking started.
+ */
+function recordHistory(results) {
+  let h = {};
+  try {
+    h = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf8'));
+  } catch {
+    /* first run */
+  }
+  const now = new Date().toISOString();
+  for (const r of results) {
+    if (r.error) continue;
+    const entry = h[r.programId] || { last: null, events: [] };
+    const cur = {
+      authority: r.authority ?? null,
+      controller: r.multisig ?? null,
+      model: r.model,
+      threshold: r.threshold ?? null,
+      members: r.members ?? null,
+      timelockSeconds: r.timelockSeconds ?? 0,
+      lastDeploySlot: r.lastDeploySlot ?? null,
+    };
+    const prev = entry.last;
+    const ev = (kind, text, at = now) => entry.events.push({ at, kind, text });
+
+    if (!prev) {
+      ev('tracking', `Sentinel started tracking: ${controlText(r)}, ${delayText(cur.timelockSeconds)}`);
+    } else {
+      if (prev.authority !== cur.authority) ev('authority', `Upgrade authority moved to ${String(cur.authority).slice(0, 4)}…${String(cur.authority).slice(-4)}`);
+      else if (prev.controller !== cur.controller && cur.controller) ev('controller', `Controlling multisig replaced: now ${controlText(r)}`);
+      if (prev.model !== cur.model) ev('model', `Control changed to ${controlText(r)}`);
+      else if (prev.threshold !== cur.threshold || prev.members !== cur.members)
+        ev('signers', `Signers ${prev.threshold}/${prev.members} → ${cur.threshold}/${cur.members}`);
+      if (prev.timelockSeconds !== cur.timelockSeconds)
+        ev('timelock', `Timelock ${delayText(prev.timelockSeconds)} → ${delayText(cur.timelockSeconds)}`);
+      if (cur.lastDeploySlot && prev.lastDeploySlot !== cur.lastDeploySlot) {
+        const at = r.lastActivity ? new Date(r.lastActivity * 1000).toISOString() : now;
+        if (!entry.events.some((e) => e.kind === 'upgrade' && e.slot === cur.lastDeploySlot))
+          entry.events.push({ at, kind: 'upgrade', text: 'Program upgraded', slot: cur.lastDeploySlot });
+      }
+    }
+    entry.events.sort((a, b) => a.at.localeCompare(b.at));
+    entry.events = entry.events.slice(-200);
+    entry.last = cur;
+    h[r.programId] = entry;
+  }
+  try {
+    fs.writeFileSync(HISTORY_PATH, JSON.stringify(h, null, 2));
+  } catch (err) {
+    console.warn(`[trust] could not write history: ${err.message}`);
+  }
 }
 
 /**

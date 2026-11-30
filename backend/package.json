@@ -9,6 +9,7 @@
   "dependencies": {
     "@coral-xyz/anchor": "*",
     "@drift-labs/sdk": "*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@pythnetwork/hermes-client": "*",
     "@solana/spl-governance": "^0.3.28",
     "@solana/web3.js": "^1.98.4",
@@ -19,7 +20,8 @@
     "dotenv": "*",
     "express": "*",
     "node-cron": "*",
-    "ws": "*"
+    "ws": "*",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/cors": "^2.8.19",

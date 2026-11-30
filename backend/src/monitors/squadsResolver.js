@@ -22,6 +22,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { getTxRaw, accountKeysOf } = require('./rpcTx');
 const { PublicKey } = require('@solana/web3.js');
 const bs58lib = require('bs58');
 const multisig = require('@sqds/multisig');
@@ -118,15 +119,9 @@ async function findVaultOwnerFromHistory(connection, key, { maxTx = 6 } = {}) {
   for (const { signature, err } of sigs) {
     if (err || read >= maxTx) continue;
     read++;
-    const tx = await connection.getTransaction(signature, { maxSupportedTransactionVersion: 0 });
+    const tx = await getTxRaw(connection, signature);
     if (!tx) continue;
-    const msg = tx.transaction.message;
-    const keys = [
-      ...(msg.staticAccountKeys || msg.accountKeys || []),
-      ...(tx.meta?.loadedAddresses?.writable || []),
-      ...(tx.meta?.loadedAddresses?.readonly || []),
-    ]
-      .map((k) => (typeof k === 'string' ? k : k.toBase58()))
+    const keys = accountKeysOf(tx)
       .filter((k) => k !== key && !checked.has(k));
     keys.forEach((k) => checked.add(k));
 
@@ -195,7 +190,8 @@ async function resolveVault(connection, authority) {
   }
   if (found) {
     console.log(`[squads] resolved ${key} from its transaction history`);
-  } else if (process.env.SQUADS_FULL_SCAN !== '0') {
+  } else if (process.env.SQUADS_FULL_SCAN === '1') {
+    // Opt-in: downloading all ~160k multisigs needs ~500 MB, over the PM2 cap.
     found = (await findVaultOwners(connection, [key])).get(key);
   }
 

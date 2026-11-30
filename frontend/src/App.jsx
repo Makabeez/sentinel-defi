@@ -199,7 +199,7 @@ function ProtocolRow({ p }) {
             )}
             {p.multisig && (
               <>
-                <dt>Squads multisig</dt>
+                <dt>Controlling multisig</dt>
                 <dd>
                   <a className="addr" href={LINKS.account(p.multisig)} target="_blank" rel="noreferrer">
                     {p.multisig}
@@ -215,11 +215,24 @@ function ProtocolRow({ p }) {
             )}
             {p.lastActivity && (
               <>
-                <dt>Authority last used</dt>
+                <dt>Last upgraded</dt>
                 <dd>{ago(p.lastActivity * 1000)}</dd>
               </>
             )}
           </dl>
+          {p.history?.length > 0 && (
+            <div className="changes">
+              <h4>Change log</h4>
+              <ol>
+                {p.history.map((e, i) => (
+                  <li key={`${e.at}-${i}`} className={`change change-${e.kind}`}>
+                    <time dateTime={e.at}>{day(e.at)}</time>
+                    <span>{e.text}</span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
         </div>
       )}
     </article>
@@ -267,7 +280,7 @@ function Governance({ trust, trustSource }) {
 
         <p className="board-foot">
           Scores weigh who holds the upgrade authority (45 points), the timelock before changes land
-          (30) and how recently the authority was used (25). They describe who can replace a
+          (30) and how recently the program was last upgraded (25). They describe who can replace a
           program’s code — not who controls its treasury or risk parameters. Audits aren’t scored
           because they aren’t on-chain.
         </p>
@@ -316,7 +329,7 @@ function Wallet({ trust }) {
         <div className="section-head">
           <h2>Check a wallet</h2>
           <p>
-            Paste an address to find its open positions on Kamino, Jupiter Lend, Solend, MarginFi
+            Paste an address to find its open positions on Kamino, Jupiter Lend, Save, MarginFi
             and Drift, and who can change the code those positions sit in.
           </p>
         </div>
@@ -360,7 +373,7 @@ function Wallet({ trust }) {
 
             {r.exposure.length === 0 ? (
               <p className="empty">
-                No open positions on Kamino, Solend, MarginFi or Drift for this wallet.
+                No open positions on Kamino, Jupiter Lend, Save, MarginFi or Drift for this wallet.
               </p>
             ) : (
               <div className="board">
