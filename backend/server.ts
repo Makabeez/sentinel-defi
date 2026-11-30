@@ -442,7 +442,7 @@ function computeCascadeRisk(): any {
 // Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env (never in code: this repo is public).
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '';
-const DASHBOARD_URL = process.env.DASHBOARD_URL || 'https://sentinel.baserep.xyz';
+const DASHBOARD_URL = process.env.DASHBOARD_URL || 'https://sentinel.makabeez.com';
 const SEV_EMOJI: Record<string, string> = { critical: "🚨", high: "⚠️", medium: "🟡", low: "🔵", info: "ℹ️" };
 if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) console.warn('[TELEGRAM] TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID not set, alerts stay on the dashboard only');
 

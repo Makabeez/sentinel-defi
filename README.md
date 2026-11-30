@@ -6,7 +6,7 @@
 
 <br>
 
-[![Live Demo](https://img.shields.io/badge/Live_Demo-Open-7C5CFF?style=for-the-badge&logoColor=white)](https://frontend-eta-topaz-85.vercel.app)
+[![Live Demo](https://img.shields.io/badge/Live_Demo-Open-7C5CFF?style=for-the-badge&logoColor=white)](https://sentinel.makabeez.com)
 [![Built on Solana](https://img.shields.io/badge/Built_on-Solana-14F195?style=for-the-badge)](https://solana.com)
 [![Status](https://img.shields.io/badge/Status-Active-FFB020?style=for-the-badge)](#roadmap)
 [![License](https://img.shields.io/badge/License-MIT-C9D1E3?style=for-the-badge)](#license)
@@ -77,7 +77,7 @@ Every monitored protocol gets a 0–100 score read straight from chain state, re
 - **Timelock (30)** — how long an approved upgrade waits before it lands
 - **Recency (25)** — when the upgrade authority last acted
 
-Audits aren't scored because they aren't on-chain. Live scores are on [sentinel.baserep.xyz](https://sentinel.baserep.xyz); the watcher alerts when a threshold drops, a timelock is cut or the authority changes. Drift scored 8/100 at the moment of the exploit (2/5 multisig, zero timelock).
+Audits aren't scored because they aren't on-chain. Live scores are on [sentinel.makabeez.com](https://sentinel.makabeez.com); the watcher alerts when a threshold drops, a timelock is cut or the authority changes. Drift scored 8/100 at the moment of the exploit (2/5 multisig, zero timelock).
 
 ### 2. Wallet risk scanner
 
