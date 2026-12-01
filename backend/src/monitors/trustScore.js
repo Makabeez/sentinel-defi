@@ -153,8 +153,9 @@ async function otherController(connection, authority, programId) {
       controllerKind: r.kind,
     };
   } catch (err) {
-    console.warn(`[trust] controller lookup failed: ${err.message}`);
-    return null;
+    // An RPC failure is not evidence: fail the pass for this program so the
+    // last good score stays up (marked stale) instead of a wrong PDA score.
+    throw new Error(`controller lookup failed: ${err.message}`);
   }
 }
 
@@ -714,11 +715,15 @@ function recordHistory(results) {
         ev('signers', `Signers ${prev.threshold}/${prev.members} → ${cur.threshold}/${cur.members}`);
       if (prev.timelockSeconds !== cur.timelockSeconds)
         ev('timelock', `Timelock ${delayText(prev.timelockSeconds)} → ${delayText(cur.timelockSeconds)}`);
-      if (cur.lastDeploySlot && prev.lastDeploySlot !== cur.lastDeploySlot) {
-        const at = r.lastActivity ? new Date(r.lastActivity * 1000).toISOString() : now;
-        if (!entry.events.some((e) => e.kind === 'upgrade' && e.slot === cur.lastDeploySlot))
-          entry.events.push({ at, kind: 'upgrade', text: 'Program upgraded', slot: cur.lastDeploySlot });
-      }
+    }
+    // The latest upgrade is always in the log, even when the backfill missed it.
+    if (cur.lastDeploySlot && r.lastActivity && !entry.events.some((e) => e.kind === 'upgrade' && e.slot === cur.lastDeploySlot)) {
+      entry.events.push({
+        at: new Date(r.lastActivity * 1000).toISOString(),
+        kind: 'upgrade',
+        text: 'Program upgraded',
+        slot: cur.lastDeploySlot,
+      });
     }
     entry.events.sort((a, b) => a.at.localeCompare(b.at));
     entry.events = entry.events.slice(-200);

@@ -10,6 +10,8 @@
 // which costs a few RPC calls (no getProgramAccounts).
 
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { PublicKey } = require('@solana/web3.js');
 const { getTxRaw, accountKeysOf } = require('./rpcTx');
 
@@ -74,8 +76,8 @@ async function wormholeGuardians(connection, programId, authority) {
   };
 }
 
-async function candidatesFromHistory(connection, authority, maxTx = 5) {
-  const sigs = await connection.getSignaturesForAddress(authority, { limit: 20 });
+async function candidatesFromHistory(connection, authority, maxTx = 12) {
+  const sigs = await connection.getSignaturesForAddress(authority, { limit: 50 });
   const keys = new Set();
   let read = 0;
   for (const s of sigs) {
@@ -88,59 +90,99 @@ async function candidatesFromHistory(connection, authority, maxTx = 5) {
   return [...keys];
 }
 
+// Once found, a controller is remembered: spam transactions sent to the
+// authority can push the real multisig transactions out of its recent history.
+const CACHE_PATH =
+  process.env.CONTROLLER_CACHE_PATH || path.join(__dirname, '../../.sentinel-controller-cache.json');
+
+function loadCache() {
+  try {
+    return JSON.parse(fs.readFileSync(CACHE_PATH, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+function saveCache(cache) {
+  try {
+    fs.writeFileSync(CACHE_PATH, JSON.stringify(cache, null, 2));
+  } catch {
+    /* best effort */
+  }
+}
+
+// Does this account control `auth`? Re-derives the PDA, so a stale cache entry
+// or an unrelated account can never match.
+function matchController(key, info, auth) {
+  if (!info) return null;
+
+  if (info.owner.equals(SQUADS_V3)) {
+    const ms = decodeV3(info.data);
+    if (!ms) return null;
+    for (let v = 0; v <= Math.max(ms.authorityIndex, 10); v++) {
+      const [pda] = PublicKey.findProgramAddressSync(
+        [Buffer.from('squad'), key.toBuffer(), u32le(v), Buffer.from('authority')],
+        SQUADS_V3
+      );
+      if (pda.equals(auth)) {
+        return {
+          kind: 'squads-v3',
+          controller: key.toBase58(),
+          threshold: ms.threshold,
+          members: ms.members,
+          timelockSeconds: 0,
+          detail: `Squads v3 ${ms.threshold}/${ms.members}`,
+        };
+      }
+    }
+  }
+
+  if (info.owner.equals(SERUM_MULTISIG)) {
+    const ms = decodeSerum(info.data);
+    if (!ms) return null;
+    try {
+      const pda = PublicKey.createProgramAddressSync([key.toBuffer(), Buffer.from([ms.nonce])], SERUM_MULTISIG);
+      if (pda.equals(auth)) {
+        return {
+          kind: 'serum-multisig',
+          controller: key.toBase58(),
+          threshold: ms.threshold,
+          members: ms.members,
+          timelockSeconds: 0,
+          detail: `Serum multisig ${ms.threshold}/${ms.members}`,
+        };
+      }
+    } catch {
+      /* nonce gives an on-curve point: not this one */
+    }
+  }
+  return null;
+}
+
 async function resolveOtherController(connection, authority, programId) {
   const auth = typeof authority === 'string' ? new PublicKey(authority) : authority;
 
   const wh = await wormholeGuardians(connection, programId, auth);
   if (wh) return wh;
 
+  const cache = loadCache();
+  const cached = cache[auth.toBase58()];
+  if (cached) {
+    const key = new PublicKey(cached);
+    const hit = matchController(key, await connection.getAccountInfo(key), auth);
+    if (hit) return hit;
+  }
+
   const keys = await candidatesFromHistory(connection, auth);
   for (let i = 0; i < keys.length; i += 100) {
     const batch = keys.slice(i, i + 100).map((k) => new PublicKey(k));
     const infos = await connection.getMultipleAccountsInfo(batch);
     for (let j = 0; j < batch.length; j++) {
-      const info = infos[j];
-      if (!info) continue;
-
-      if (info.owner.equals(SQUADS_V3)) {
-        const ms = decodeV3(info.data);
-        if (!ms) continue;
-        for (let v = 0; v <= Math.max(ms.authorityIndex, 10); v++) {
-          const [pda] = PublicKey.findProgramAddressSync(
-            [Buffer.from('squad'), batch[j].toBuffer(), u32le(v), Buffer.from('authority')],
-            SQUADS_V3
-          );
-          if (pda.equals(auth)) {
-            return {
-              kind: 'squads-v3',
-              controller: batch[j].toBase58(),
-              threshold: ms.threshold,
-              members: ms.members,
-              timelockSeconds: 0,
-              detail: `Squads v3 ${ms.threshold}/${ms.members}`,
-            };
-          }
-        }
-      }
-
-      if (info.owner.equals(SERUM_MULTISIG)) {
-        const ms = decodeSerum(info.data);
-        if (!ms) continue;
-        try {
-          const pda = PublicKey.createProgramAddressSync([batch[j].toBuffer(), Buffer.from([ms.nonce])], SERUM_MULTISIG);
-          if (pda.equals(auth)) {
-            return {
-              kind: 'serum-multisig',
-              controller: batch[j].toBase58(),
-              threshold: ms.threshold,
-              members: ms.members,
-              timelockSeconds: 0,
-              detail: `Serum multisig ${ms.threshold}/${ms.members}`,
-            };
-          }
-        } catch {
-          /* nonce gives an on-curve point: not this one */
-        }
+      const hit = matchController(batch[j], infos[j], auth);
+      if (hit) {
+        cache[auth.toBase58()] = hit.controller;
+        saveCache(cache);
+        return hit;
       }
     }
   }
